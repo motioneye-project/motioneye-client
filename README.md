@@ -220,6 +220,13 @@ Unable to parse a path.
 
 A request failed in some other undefined way.
 
+### MotionEyeClientTooManyLoginsError
+
+The server refuses logins for now, after too many failed attempts. The `retry_after`
+attribute holds the number of seconds to wait before trying again. It is `None` if the
+server sent no `Retry-After` header, or one that is not a usable number of seconds, such
+as a date. This is a subclass of `MotionEyeClientRequestError`.
+
 ## Simple Example
 
 ```python

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 import hashlib
 import json
 import logging
@@ -42,6 +42,20 @@ class MotionEyeClientConnectionError(MotionEyeClientError):
 
 class MotionEyeClientRequestError(MotionEyeClientError):
     """Request failure."""
+
+
+class MotionEyeClientTooManyLoginsError(MotionEyeClientRequestError):
+    """Login refused for now after too many failed attempts."""
+
+    def __init__(self, response: aiohttp.ClientResponse) -> None:
+        """Initialize the error with the number of seconds to wait, if known."""
+        super().__init__(response)
+        self.retry_after: int | None = None
+        retry_after = response.headers.get("Retry-After", "")
+        # Retry-After can also be a date, and int() refuses very long numbers.
+        if retry_after.isdecimal():
+            with suppress(ValueError):
+                self.retry_after = int(retry_after)
 
 
 class MotionEyeClientURLParseError(MotionEyeClientError):
@@ -183,6 +197,8 @@ class MotionEyeClient:
                     "username": self._admin_username,
                     "password": self._admin_password,
                 },
+                # The status is handled below, whatever the session's default is.
+                raise_for_status=False,
             ) as response:
                 _LOGGER.debug(f"POST {url} -> {response.status}")
 
@@ -196,6 +212,10 @@ class MotionEyeClient:
                 if response.status in (401, 403):
                     _LOGGER.warning(f"Authentication failed in request to {url}")
                     raise MotionEyeClientInvalidAuthError(response)
+
+                if response.status == 429:
+                    _LOGGER.warning(f"Too many failed logins in request to {url}")
+                    raise MotionEyeClientTooManyLoginsError(response)
 
                 if not response.ok:
                     _LOGGER.warning(

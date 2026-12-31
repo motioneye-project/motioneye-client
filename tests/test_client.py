@@ -18,6 +18,7 @@ from motioneye_client.client import (
     MotionEyeClientInvalidAuthError,
     MotionEyeClientPathError,
     MotionEyeClientRequestError,
+    MotionEyeClientTooManyLoginsError,
     MotionEyeClientURLParseError,
 )
 from motioneye_client.const import (
@@ -250,6 +251,39 @@ async def test_session_login_invalid_credentials(
         assert not client
 
     assert "Authentication failed" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "retry_after"),
+    [
+        ({"Retry-After": "5"}, 5),
+        ({"Retry-After": "Fri, 01 Jan 2027 00:00:00 GMT"}, None),
+        ({"Retry-After": "9" * 4301}, None),
+        ({}, None),
+    ],
+)
+async def test_session_login_too_many_attempts(
+    aiohttp_server: Any, headers: dict[str, str], retry_after: int | None
+) -> None:
+    """Test a login refused after too many failed attempts."""
+
+    async def login_handler(request: web.Request) -> web.Response:
+        return web.json_response({}, status=429, headers=headers)
+
+    server = await _create_motioneye_server(
+        aiohttp_server, [web.post("/login", login_handler)]
+    )
+
+    # The client must see the status even if the session raises on errors itself.
+    async with aiohttp.ClientSession(raise_for_status=True) as session:
+        client = MotionEyeClient(str(server.make_url("/")), session=session)
+        with pytest.raises(MotionEyeClientTooManyLoginsError) as exc_info:
+            await client.async_client_login()
+
+    assert exc_info.value.retry_after == retry_after
+    # Callers that only know the general error must still catch this one.
+    assert isinstance(exc_info.value, MotionEyeClientRequestError)
 
 
 @pytest.mark.asyncio
